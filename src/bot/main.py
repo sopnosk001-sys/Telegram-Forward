@@ -14,19 +14,39 @@ API_ID = 30158256
 API_HASH = '547889500d1e8399c3da0a8ecff5f461'
 BOT_TOKEN = '8468878569:AAGOCTKXZdx7Ut8jAkS38qwtSo0h_ZMuGoA'
 
-# Conversation states
-PHONE, OTP, SRC_CHANNEL, DEST_CHANNEL, CONFIRM = range(5)
+# Hardcoded Channels for automatic forwarding
+SOURCE_CHANNEL_ID = -1001728487830  # @Quotex_SuperBot
+DEST_CHANNEL_ID = -1003722624508    # @twtnwmenrn
 
-# User data storage (In-memory for simplicity)
+# Conversation states
+PHONE, OTP = range(2)
+
+# User data storage
 user_sessions = {}
+
+async def start_forwarding(client, user_id):
+    """Sets up the automatic forwarding handler for a client."""
+    @client.on(events.NewMessage(chats=SOURCE_CHANNEL_ID))
+    async def handler(event):
+        try:
+            logger.info(f"Forwarding message from {SOURCE_CHANNEL_ID} to {DEST_CHANNEL_ID}")
+            await client.send_message(DEST_CHANNEL_ID, event.message)
+        except Exception as e:
+            logger.error(f"Forwarding error for user {user_id}: {e}")
+    
+    # Ensure the client stays connected to listen for events
+    if not client.is_connected():
+        await client.connect()
+    
+    # Run in background
+    asyncio.create_task(client.run_until_disconnected())
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [
-        [KeyboardButton("লগইন (Login)")],
-        [KeyboardButton("স্টার্ট ফরোয়ার্ড (Start Forward)")]
+        [KeyboardButton("লগইন (Login)")]
     ]
     reply_markup = ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
-    await update.message.reply_text("স্বাগতম! নিচের বাটন থেকে একটি অপশন বেছে নিন।", reply_markup=reply_markup)
+    await update.message.reply_text("স্বাগতম! লগইন করতে নিচের বাটনে চাপ দিন।", reply_markup=reply_markup)
 
 async def login_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("আপনার টেলিগ্রাম নম্বরটি দিন (যেমন: +88017XXXXXXXX):")
@@ -36,7 +56,6 @@ async def get_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     phone = update.message.text
     context.user_data['phone'] = phone
     
-    # Session file named after user ID
     session_name = f"session_{update.effective_user.id}"
     client = TelegramClient(session_name, API_ID, API_HASH)
     await client.connect()
@@ -60,65 +79,16 @@ async def get_otp(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     try:
         await client.sign_in(phone, otp, phone_code_hash=phone_code_hash)
-        await update.message.reply_text("লগইন সফল হয়েছে! (Login Successful)")
+        await update.message.reply_text("লগইন সফল হয়েছে! অটোমেটিক ফরোয়ার্ডিং চালু হচ্ছে...")
+        
+        # Start forwarding immediately after login
+        await start_forwarding(client, update.effective_user.id)
+        
+        await update.message.reply_text(f"ফরোয়ার্ডিং সচল: @Quotex_SuperBot -> @twtnwmenrn")
         return ConversationHandler.END
     except Exception as e:
         await update.message.reply_text(f"লগইন ব্যর্থ হয়েছে: {str(e)}")
         return ConversationHandler.END
-
-async def forward_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id not in user_sessions:
-        # Try to reconnect if session exists but client not in memory
-        session_name = f"session_{update.effective_user.id}"
-        if os.path.exists(f"{session_name}.session"):
-             client = TelegramClient(session_name, API_ID, API_HASH)
-             await client.connect()
-             if await client.is_user_authorized():
-                 user_sessions[update.effective_user.id] = client
-             else:
-                 await update.message.reply_text("আগে লগইন করুন।")
-                 return ConversationHandler.END
-        else:
-            await update.message.reply_text("আগে লগইন করুন।")
-            return ConversationHandler.END
-            
-    await update.message.reply_text("যেই চ্যানেল থেকে ফরোয়ার্ড করতে চান তার ইউজারনেম দিন (যেমন: @source_channel):")
-    return SRC_CHANNEL
-
-async def get_src(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data['src'] = update.message.text
-    await update.message.reply_text("যেই চ্যানেলে ফরোয়ার্ড করতে চান তার ইউজারনেম দিন (যেমন: @dest_channel):")
-    return DEST_CHANNEL
-
-async def get_dest(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data['dest'] = update.message.text
-    src = context.user_data['src']
-    dest = update.message.text
-    await update.message.reply_text(f"আপনি কি {src} থেকে {dest}-এ ফরোয়ার্ড করতে চান? কনফার্ম করতে 'yes' লিখুন।")
-    return CONFIRM
-
-async def confirm_forward(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.message.text.lower() == 'yes':
-        src = context.user_data['src']
-        dest = context.user_data['dest']
-        client = user_sessions.get(update.effective_user.id)
-        
-        @client.on(events.NewMessage(chats=src))
-        async def handler(event):
-            try:
-                await client.send_message(dest, event.message)
-            except Exception as e:
-                logger.error(f"Forwarding error: {e}")
-        
-        await update.message.reply_text(f"অটোমেটিক ফরোয়ার্ডিং চালু হয়েছে: {src} -> {dest}")
-        
-        # Keep the client running for events
-        # In a real app, this should be handled by a persistent task
-        asyncio.create_task(client.run_until_disconnected())
-        
-    else:
-        await update.message.reply_text("বাতিল করা হয়েছে।")
-    return ConversationHandler.END
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("অপারেশন বাতিল করা হয়েছে।")
@@ -129,21 +99,34 @@ if __name__ == '__main__':
     
     conv_handler = ConversationHandler(
         entry_points=[
-            MessageHandler(filters.Regex('^লগইন \(Login\)$'), login_start),
-            MessageHandler(filters.Regex('^স্টার্ট ফরোয়ার্ড \(Start Forward\)$'), forward_start)
+            MessageHandler(filters.Regex('^লগইন \(Login\)$'), login_start)
         ],
         states={
             PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_phone)],
             OTP: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_otp)],
-            SRC_CHANNEL: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_src)],
-            DEST_CHANNEL: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_dest)],
-            CONFIRM: [MessageHandler(filters.TEXT & ~filters.COMMAND, confirm_forward)],
         },
         fallbacks=[CommandHandler('cancel', cancel)],
     )
     
     application.add_handler(CommandHandler('start', start))
     application.add_handler(conv_handler)
+    
+    # Try to resume sessions for already logged in users on restart
+    async def resume_sessions():
+        for filename in os.listdir('.'):
+            if filename.startswith("session_") and filename.endswith(".session"):
+                user_id = int(filename.split('_')[1].split('.')[0])
+                session_name = filename.replace(".session", "")
+                client = TelegramClient(session_name, API_ID, API_HASH)
+                await client.connect()
+                if await client.is_user_authorized():
+                    user_sessions[user_id] = client
+                    await start_forwarding(client, user_id)
+                    logger.info(f"Resumed session for user {user_id}")
+
+    # Run resume in the event loop
+    loop = asyncio.get_event_loop()
+    loop.create_task(resume_sessions())
     
     print("Bot is starting...")
     application.run_polling()
