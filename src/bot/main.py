@@ -28,40 +28,34 @@ async def start_forwarding(client, user_id):
     """Sets up the automatic forwarding handler for a client."""
     @client.on(events.NewMessage(chats=SOURCE_CHANNEL_ID))
     async def handler(event):
+        # Immediate forwarding without any logging or extra checks in the critical path
         try:
-            # Check if we have access to the source channel
-            try:
-                entity = await client.get_entity(SOURCE_CHANNEL_ID)
-                logger.info(f"Connected to entity: {entity.title}")
-            except Exception as entity_error:
-                logger.error(f"Could not access source channel {SOURCE_CHANNEL_ID}: {entity_error}")
-                # Try to join the channel if it's a public one or we have the link
-                # For now, just log and skip
-                return
-
-            logger.info(f"Forwarding message from {SOURCE_CHANNEL_ID} to {DEST_CHANNEL_ID}")
             await client.send_message(DEST_CHANNEL_ID, event.message)
-        except Exception as e:
-            logger.error(f"Forwarding error for user {user_id}: {e}")
-    
-    # Ensure the client is connected and authorized
+        except Exception:
+            pass
+
+    # Background task for connectivity (non-blocking)
+    async def keep_alive():
+        while True:
+            try:
+                if not client.is_connected():
+                    await client.connect()
+                await client.get_dialogs(limit=1)
+            except Exception:
+                pass
+            await asyncio.sleep(60)
+
     if not client.is_connected():
         await client.connect()
     
-    # Force the client to "see" the channel by getting its history or state
+    # Pre-cache
     try:
-        # This fetches the dialogs and ensures the channel is in the internal state
-        await client.get_dialogs()
-        entity = await client.get_entity(SOURCE_CHANNEL_ID)
-        logger.info(f"Successfully cached entity for {SOURCE_CHANNEL_ID}: {entity.title}")
-        
-        # Optionally, fetch the last message to 'activate' the connection
-        await client.get_messages(SOURCE_CHANNEL_ID, limit=1)
-    except Exception as e:
-        logger.warning(f"Initial entity fetch/activation failed for {SOURCE_CHANNEL_ID}: {e}")
+        await client.get_entity(SOURCE_CHANNEL_ID)
+    except Exception:
+        pass
 
-    # Run in background with catch_up=True if possible, but Telethon handles this via the event loop
     asyncio.create_task(client.run_until_disconnected())
+    asyncio.create_task(keep_alive())
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [
