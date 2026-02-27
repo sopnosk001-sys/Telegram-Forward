@@ -29,15 +29,31 @@ async def start_forwarding(client, user_id):
     @client.on(events.NewMessage(chats=SOURCE_CHANNEL_ID))
     async def handler(event):
         try:
+            # Check if we have access to the source channel
+            try:
+                entity = await client.get_entity(SOURCE_CHANNEL_ID)
+                logger.info(f"Connected to entity: {entity.title}")
+            except Exception as entity_error:
+                logger.error(f"Could not access source channel {SOURCE_CHANNEL_ID}: {entity_error}")
+                # Try to join the channel if it's a public one or we have the link
+                # For now, just log and skip
+                return
+
             logger.info(f"Forwarding message from {SOURCE_CHANNEL_ID} to {DEST_CHANNEL_ID}")
             await client.send_message(DEST_CHANNEL_ID, event.message)
         except Exception as e:
             logger.error(f"Forwarding error for user {user_id}: {e}")
     
-    # Ensure the client stays connected to listen for events
+    # Ensure the client is connected and authorized
     if not client.is_connected():
         await client.connect()
     
+    # Pre-fetch the entity to ensure it's in the cache
+    try:
+        await client.get_entity(SOURCE_CHANNEL_ID)
+    except Exception as e:
+        logger.warning(f"Initial entity fetch failed for {SOURCE_CHANNEL_ID}: {e}")
+
     # Run in background
     asyncio.create_task(client.run_until_disconnected())
 
