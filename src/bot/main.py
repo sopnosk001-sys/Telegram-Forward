@@ -48,13 +48,19 @@ async def start_forwarding(client, user_id):
     if not client.is_connected():
         await client.connect()
     
-    # Pre-fetch the entity to ensure it's in the cache
+    # Force the client to "see" the channel by getting its history or state
     try:
-        await client.get_entity(SOURCE_CHANNEL_ID)
+        # This fetches the dialogs and ensures the channel is in the internal state
+        await client.get_dialogs()
+        entity = await client.get_entity(SOURCE_CHANNEL_ID)
+        logger.info(f"Successfully cached entity for {SOURCE_CHANNEL_ID}: {entity.title}")
+        
+        # Optionally, fetch the last message to 'activate' the connection
+        await client.get_messages(SOURCE_CHANNEL_ID, limit=1)
     except Exception as e:
-        logger.warning(f"Initial entity fetch failed for {SOURCE_CHANNEL_ID}: {e}")
+        logger.warning(f"Initial entity fetch/activation failed for {SOURCE_CHANNEL_ID}: {e}")
 
-    # Run in background
+    # Run in background with catch_up=True if possible, but Telethon handles this via the event loop
     asyncio.create_task(client.run_until_disconnected())
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
