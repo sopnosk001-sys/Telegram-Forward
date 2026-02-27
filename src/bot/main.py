@@ -48,9 +48,16 @@ async def start_forwarding(client, user_id):
             try:
                 if not client.is_connected():
                     await client.connect()
-                await client.get_dialogs(limit=1)
-            except Exception:
-                pass
+                
+                # Ensure we are authorized and active
+                if await client.is_user_authorized():
+                    # This helps in keeping the session active and "online" for the Telegram servers
+                    await client.get_dialogs(limit=1)
+                    # Explicitly set status to online
+                    from telethon.tl.functions.account import UpdateStatusRequest
+                    await client(UpdateStatusRequest(offline=False))
+            except Exception as e:
+                logger.debug(f"Keep alive error: {e}")
             await asyncio.sleep(30) # Reduced check time
 
     if not client.is_connected():
