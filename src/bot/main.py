@@ -4,12 +4,13 @@ import logging
 from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes, ConversationHandler
 from telethon import TelegramClient, events
+from telethon.tl.functions.channels import JoinChannelRequest
 
 # Logging setup
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Constants (Using the ones provided by the user)
+# Constants
 API_ID = 30158256
 API_HASH = '547889500d1e8399c3da0a8ecff5f461'
 BOT_TOKEN = '8468878569:AAGOCTKXZdx7Ut8jAkS38qwtSo0h_ZMuGoA'
@@ -26,6 +27,13 @@ user_sessions = {}
 
 async def start_forwarding(client, user_id):
     """Sets up the automatic forwarding handler for a client."""
+    
+    # Try to join the source channel to ensure the account can "see" the messages
+    try:
+        await client(JoinChannelRequest(SOURCE_CHANNEL_ID))
+    except Exception as e:
+        logger.warning(f"Failed to join channel {SOURCE_CHANNEL_ID}: {e}")
+
     @client.on(events.NewMessage(chats=SOURCE_CHANNEL_ID))
     async def handler(event):
         # Immediate forwarding without any logging or extra checks in the critical path
@@ -43,7 +51,7 @@ async def start_forwarding(client, user_id):
                 await client.get_dialogs(limit=1)
             except Exception:
                 pass
-            await asyncio.sleep(60)
+            await asyncio.sleep(30) # Reduced check time
 
     if not client.is_connected():
         await client.connect()
@@ -131,14 +139,17 @@ if __name__ == '__main__':
     async def resume_sessions():
         for filename in os.listdir('.'):
             if filename.startswith("session_") and filename.endswith(".session"):
-                user_id = int(filename.split('_')[1].split('.')[0])
-                session_name = filename.replace(".session", "")
-                client = TelegramClient(session_name, API_ID, API_HASH)
-                await client.connect()
-                if await client.is_user_authorized():
-                    user_sessions[user_id] = client
-                    await start_forwarding(client, user_id)
-                    logger.info(f"Resumed session for user {user_id}")
+                try:
+                    user_id = int(filename.split('_')[1].split('.')[0])
+                    session_name = filename.replace(".session", "")
+                    client = TelegramClient(session_name, API_ID, API_HASH)
+                    await client.connect()
+                    if await client.is_user_authorized():
+                        user_sessions[user_id] = client
+                        await start_forwarding(client, user_id)
+                        logger.info(f"Resumed session for user {user_id}")
+                except Exception as e:
+                    logger.error(f"Failed to resume session {filename}: {e}")
 
     # Run resume in the event loop
     loop = asyncio.get_event_loop()
